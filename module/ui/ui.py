@@ -30,6 +30,31 @@ JP_DEFEAT_BACK = Button(
     file='./assets/jp/ui/JP_DEFEAT_BACK.png',
 )
 
+# 2026.12.03 JP event rerun reward list. Its title is the large `イベント一覧`, the normal
+# EVENT_LIST_CHECK template only matches the small `イベント` title of the event list page.
+# The back arrow is separate because GOTO_MAIN would otherwise click the
+# `今日はこれ以上表示しない` label at the upper-right and toggle its checkbox.
+EVENT_LIST_REWARD_CHECK = Button(
+    area=(150, 28, 520, 122),
+    color=(236, 228, 194),
+    button=(150, 28, 520, 122),
+    file='./assets/jp/ui/EVENT_LIST_REWARD_CHECK.png',
+)
+EVENT_LIST_REWARD_BACK = Button(
+    area=(5, 5, 175, 70),
+    color=(242, 234, 209),
+    button=(5, 5, 175, 70),
+    file='./assets/jp/ui/EVENT_LIST_REWARD_BACK.png',
+)
+
+# Android "Process system isn't responding" dialog. The system UI is English on this device.
+ANR_WAIT = Button(
+    area=(310, 430, 500, 485),
+    color=(229, 224, 221),
+    button=(305, 425, 505, 490),
+    file='./assets/jp/ui/ANR_WAIT.png',
+)
+
 
 class UI(InfoHandler):
     ui_current: Page
@@ -185,7 +210,9 @@ class UI(InfoHandler):
 
         orientation_timer = Timer(5)
 
-        timeout = Timer(10, count=20).start()
+        # 2026.12.07: a short game loading or black screen lasted 12-53s before. Ten seconds gave up
+        # faster than the game could recover, so wait a bounded minute before asking for a human.
+        timeout = Timer(60, count=20).start()
         while 1:
             if skip_first_screenshot:
                 skip_first_screenshot = False
@@ -205,6 +232,7 @@ class UI(InfoHandler):
                 if self.ui_page_appear(page=page):
                     logger.attr("UI", page.name)
                     self.ui_current = page
+                    self._anr_wait_count = 0
                     return page
 
             # Unknown page but able to handle
@@ -269,6 +297,7 @@ class UI(InfoHandler):
             if self.ui_page_appear(page=destination, offset=offset):
                 logger.info(f'Page arrive: {destination}')
                 self.ui_current = destination
+                self._anr_wait_count = 0
                 break
 
             # Other pages
@@ -392,6 +421,13 @@ class UI(InfoHandler):
         if self.handle_guild_popup_cancel():
             return True
 
+        # 2026.12.03 JP event rerun reward list. Handle it before EVENT_LIST_CHECK/GOTO_MAIN, because
+        # GOTO_MAIN's upper-right area overlaps the `今日はこれ以上表示しない` label on this page.
+        if self.config.SERVER == 'jp' and self.appear(EVENT_LIST_REWARD_CHECK, offset=(20, 20), interval=3):
+            logger.info(f'UI additional: {EVENT_LIST_REWARD_CHECK} -> {EVENT_LIST_REWARD_BACK}')
+            self.device.click(EVENT_LIST_REWARD_BACK)
+            return True
+
         # Daily reset
         if self.appear_then_click(LOGIN_ANNOUNCE, offset=(30, 30), interval=3):
             return True
@@ -494,6 +530,17 @@ class UI(InfoHandler):
         Args:
             get_ship:
         """
+        # Android ANR dialog blocks every page. Click Wait, but only a bounded number of times;
+        # after that let the stuck detection restart the game and ask for a human if needed.
+        if self.appear(ANR_WAIT, offset=(20, 20), interval=3):
+            count = getattr(self, '_anr_wait_count', 0)
+            if count < 3:
+                self._anr_wait_count = count + 1
+                logger.warning(f'Android ANR dialog detected, click Wait ({self._anr_wait_count}/3)')
+                self.device.click(ANR_WAIT)
+                return True
+            logger.warning('Android ANR dialog is still there after 3 Wait clicks')
+
         # Popups appear at page_os
         # Has a popup_confirm variant
         # so must take precedence

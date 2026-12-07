@@ -96,12 +96,12 @@ class AzurLaneAutoScript:
             if self.checker.is_available():
                 logger.critical('Game page unknown')
                 self.save_error_log()
-                handle_notify(
-                    self.config.Error_OnePushConfig,
-                    title=f"Alas <{self.config_name}> crashed",
-                    content=f"<{self.config_name}> GamePageUnknownError",
-                )
-                exit(1)
+                # 2026.12.07: an ANR dialog, the loading screen or a short black screen used to exit(1)
+                # after 12-53s. Restart the game and let the scheduler retry the task; the third
+                # failure still stops for a human, with the usual crash notification.
+                logger.warning('Restarting the game to recover from an unknown page')
+                self.config.task_call('Restart')
+                return False
             else:
                 self.checker.wait_until_available()
                 return False
