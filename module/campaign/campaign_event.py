@@ -1,12 +1,14 @@
 import re
 from datetime import datetime
 
+from module.base.timer import Timer
 from module.campaign.campaign_status import CampaignStatus
+from module.coalition.assets import VERITAS_FROM_MAIN, VERITAS_FROM_MAIN_WHITE
 from module.config.config_updater import COALITIONS, EVENTS, GEMS_FARMINGS, HOSPITAL, MARITIME_ESCORTS, RAIDS
 from module.config.utils import DEFAULT_TIME
 from module.logger import logger
-from module.ui.assets import CAMPAIGN_MENU_NO_EVENT
-from module.ui.page import page_campaign_menu, page_coalition, page_event, page_sp
+from module.ui.assets import CAMPAIGN_MENU_GOTO_EVENT, CAMPAIGN_MENU_NO_EVENT
+from module.ui.page import page_campaign_menu, page_coalition, page_event, page_main_white, page_sp
 from module.war_archives.assets import WAR_ARCHIVES_CAMPAIGN_CHECK
 
 
@@ -179,16 +181,64 @@ class CampaignEvent(CampaignStatus):
             return True
 
     def ui_goto_coalition(self):
-        # Already in page_event, skip event_check.
+        """
+        Enter page_coalition. The entrance differs between game versions:
+        - cn/en/jp: VERITAS is an event rerun, there is an entrance on page_main.
+        - tw: VERITAS is the ongoing event, enter from page_campaign_menu.
+
+        Pages:
+            in: Any page
+            out: page_coalition if the entrance exists, else the same page
+
+        Returns:
+            bool: True if page_coalition is reached. False if the entrance is absent;
+                the caller defers the task instead of failing it three times.
+        """
         if self.ui_get_current_page() == page_coalition:
             logger.info('Already at page_coalition')
             return True
-        else:
+
+        # 2026.12.03 VERITAS coalition with rerun events
+        if self.config.SERVER == 'tw':
+            # the event entrance of page_campaign_menu leads to page_coalition
             self.ui_goto(page_campaign_menu)
-            # Check event availability
-            if self.is_event_entrance_available():
-                self.ui_goto(page_coalition)
+            if not self.is_event_entrance_available():
+                return False
+            logger.hr('UI goto coalition', level=2)
+            self.ui_click(
+                appear_button=lambda: self.ui_page_appear(page_campaign_menu),
+                click_button=CAMPAIGN_MENU_GOTO_EVENT,
+                check_button=page_coalition.check_button,
+                additional=self.ui_additional,
+                offset=(20, 20),
+            )
+            return True
+
+        # With event reruns, the coalition entrance is a small icon on page_main.
+        self.ui_goto_main()
+        if self.appear(page_main_white.check_button, offset=(30, 30)):
+            icon, offset = VERITAS_FROM_MAIN_WHITE, (30, 30)
+        else:
+            # The icon moves when the rerun event is not selected, expand the search area.
+            icon, offset = VERITAS_FROM_MAIN, (200, 60)
+        if not self.appear(icon, offset=offset):
+            logger.warning(f'VERITAS coalition entrance {icon} not found on page_main')
+            return False
+
+        logger.hr('UI goto coalition', level=2)
+        logger.info(f'Click {icon}')
+        self.device.click(icon)
+        timeout = Timer(30).start()
+        while 1:
+            self.device.screenshot()
+            if self.ui_page_appear(page_coalition, offset=(20, 20)):
+                logger.info('Page arrive: page_coalition')
                 return True
+            if self.ui_additional():
+                continue
+            if timeout.reached():
+                logger.warning('Wait page_coalition timeout')
+                return False
 
     def disable_raid_on_event(self):
         """

@@ -168,10 +168,13 @@ page_campaign.link(button=CAMPAIGN_GOTO_EVENT, destination=page_sp)
 # page_coalition.link(button=BACK_ARROW, destination=page_campaign_menu)
 # page_campaign_menu.link(button=CAMPAIGN_MENU_GOTO_EVENT, destination=page_coalition)
 # VERITAS
+# The entrance of page_coalition moved to page_main with event reruns. `CampaignEvent.ui_goto_coalition()`
+# checks the actual VERITAS entrance before clicking it and defers the task when it is absent.
 page_coalition = Page(VERITAS_COALITION_CHECK)
 page_coalition.link(button=VERITAS_GOTO_HOME, destination=page_main)
 page_coalition.link(button=BACK_ARROW, destination=page_campaign_menu)
-page_campaign_menu.link(button=CAMPAIGN_MENU_GOTO_EVENT, destination=page_coalition)
+page_main.link(button=VERITAS_FROM_MAIN, destination=page_coalition)
+page_main_white.link(button=VERITAS_FROM_MAIN_WHITE, destination=page_coalition)
 
 # Operation Siren
 page_os = Page(OS_CHECK)

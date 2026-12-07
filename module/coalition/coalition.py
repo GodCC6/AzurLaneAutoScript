@@ -206,7 +206,10 @@ class Coalition(CoalitionCombat, CampaignEvent):
                     break
             self.device.stuck_record_clear()
             self.device.click_record_clear()
-            self.ui_goto_coalition()
+            if not self.ui_goto_coalition():
+                logger.warning('Coalition event entrance is not available, delay this task instead of failing it')
+                self.config.task_delay(server_update=True)
+                break
             self.disable_event_on_raid()
             self.coalition_ensure_mode(event, 'battle')
 
