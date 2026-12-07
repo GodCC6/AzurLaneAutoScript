@@ -27,6 +27,7 @@ def retry(func, *, nc_screenshot=False):
         """
         init = None
         tried_direct = False
+        tried_online_wait = False
         for _ in range(RETRY_TRIES):
             try:
                 if callable(init):
@@ -60,6 +61,16 @@ def retry(func, *, nc_screenshot=False):
                         logger.warning('ADB_nc timed out (%s); used direct ADB screenshot', e)
                         return image
                 if handle_adb_error(e):
+                    text = str(e)
+                    # A provably offline device can come back, and the enumeration can move to
+                    # the paired serial. Wait for a bounded time, re-connecting only this target.
+                    if (not tried_online_wait and not self.config.DEVICE_OVER_HTTP
+                            and ('device offline' in text or 'is offline' in text or 'not found' in text)):
+                        tried_online_wait = True
+                        try:
+                            self.adb_wait_online()
+                        except Exception as wait_error:
+                            logger.warning(f'Waiting for the offline device failed: {type(wait_error).__name__}')
                     def init():
                         self.adb_reconnect()
                 elif handle_unknown_host_service(e):

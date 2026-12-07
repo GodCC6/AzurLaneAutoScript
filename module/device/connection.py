@@ -906,6 +906,54 @@ class Connection(ConnectionAttr):
         _ = self.adb_client
 
     @Config.when(DEVICE_OVER_HTTP=False)
+    def adb_wait_online(self, timeout=60, interval=2):
+        """
+        Wait, with a bound, for a provably offline device to come back or for the device
+        enumeration to move to the paired serial. Only this target is re-connected;
+        the shared ADB server is never killed or restarted here.
+
+        Args:
+            timeout (int): Max seconds to wait.
+            interval (int): Seconds between checks.
+
+        Returns:
+            bool: If an online device is available.
+        """
+        timer = Timer(timeout).start()
+        first_log = True
+        while 1:
+            devices = self.list_device()
+            if devices.select(serial=self.serial, status='device'):
+                return True
+
+            port_serial, emu_serial = get_serial_pair(self.serial)
+            for paired in (port_serial, emu_serial):
+                if not paired or paired == self.serial:
+                    continue
+                if devices.select(serial=paired, status='device'):
+                    logger.warning(f'Device {self.serial} is offline but paired device {paired} is online, using it')
+                    self.serial = paired
+                    del_cached_property(self, 'adb')
+                    self.release_resource()
+                    return True
+
+            if first_log:
+                logger.warning(f'Waiting for device {self.serial} to come back online, up to {timeout}s')
+                first_log = False
+            if self.serial.startswith('127.0.0.1:'):
+                try:
+                    msg = self.adb_client.connect(self.serial)
+                    if msg:
+                        logger.info(msg)
+                except Exception as e:
+                    logger.warning(f'Targeted adb connect {self.serial} failed: {type(e).__name__}')
+
+            if timer.reached():
+                logger.warning(f'Device {self.serial} did not come back online within {timeout}s')
+                return False
+            time.sleep(interval)
+
+    @Config.when(DEVICE_OVER_HTTP=False)
     def adb_reconnect(self):
         """
            Reboot adb client if no device found, otherwise try reconnecting device.
