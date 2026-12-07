@@ -29,6 +29,8 @@ class OSShop(PortShop, AkashiShop):
             SHOP_CLICK_SAFE_AREA
         ])
         set_amount_retry = 0
+        confirm_clicks = 0
+        item_clicks = 0
 
         while True:
             if skip_first_screenshot:
@@ -43,10 +45,20 @@ class OSShop(PortShop, AkashiShop):
 
             if self.appear_then_click(SHOP_BUY_CONFIRM, offset=(20, 20), interval=3):
                 self.interval_reset(SHOP_BUY_CONFIRM)
+                confirm_clicks += 1
+                if confirm_clicks >= 3:
+                    logger.warning(f'Item {button.name} buy confirm clicked {confirm_clicks} times '
+                                   f'without GET_ITEMS, stop trying')
+                    break
                 continue
 
             if self.appear_then_click(OS_SHOP_BUY_CONFIRM, offset=(20, 20), interval=3):
                 self.interval_reset(OS_SHOP_BUY_CONFIRM)
+                confirm_clicks += 1
+                if confirm_clicks >= 3:
+                    logger.warning(f'Item {button.name} buy confirm clicked {confirm_clicks} times '
+                                   f'without GET_ITEMS, stop trying')
+                    break
                 continue
 
             if not amount_finish and self.appear(SHOP_BUY_CONFIRM_AMOUNT, offset=(20, 20)):
@@ -66,6 +78,10 @@ class OSShop(PortShop, AkashiShop):
                 continue
 
             if not success and self.appear(PORT_SUPPLY_CHECK, offset=(20, 20), interval=5):
+                item_clicks += 1
+                if item_clicks > 3:
+                    logger.warning(f'Item {button.name} selected {item_clicks} times without progress, stop trying')
+                    break
                 amount_finish = False
                 self.device.click(button)
                 continue
@@ -85,13 +101,18 @@ class OSShop(PortShop, AkashiShop):
             in: PORT_SUPPLY_CHECK
         """
         count = 0
+        failed = set()
         for _ in range(12):
             button = select_func()
             if button is None:
                 logger.info('Shop buy finished')
                 return count
             else:
-                self.os_shop_buy_execute(button)
+                if str(button) in failed:
+                    logger.warning(f'Item {button} failed to buy before, stop selecting it')
+                    return count
+                if not self.os_shop_buy_execute(button):
+                    failed.add(str(button))
                 count += 1
                 continue
 
