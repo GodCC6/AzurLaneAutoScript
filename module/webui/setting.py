@@ -1,6 +1,10 @@
 import multiprocessing
+import os
+import sys
+import tempfile
 import threading
 from multiprocessing.managers import SyncManager
+from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Generic, TypeVar
 
 if TYPE_CHECKING:
@@ -47,6 +51,34 @@ class cached_class_property(Generic[T]):
             return result
 
 
+def manager_temp_dir():
+    """
+    Stable directory for the multiprocessing Manager listener and its pymp-* temp dir.
+
+    macOS periodically removes entries from the per-user ``/var/folders/.../T`` temp
+    directory. If the long-lived WebUI Manager listener disappears, starting a new
+    instance fails with FileNotFoundError until the whole GUI service restarts.
+    Keep the Manager temp area in the user cache directory instead, and fall back to
+    the platform temp dir if it cannot be created.
+
+    Returns:
+        str | None
+    """
+    if sys.platform == 'darwin':
+        path = Path.home() / 'Library' / 'Caches' / 'AzurLaneAutoScript' / 'tmp'
+    elif os.name == 'nt':
+        base = os.environ.get('LOCALAPPDATA') or str(Path.home() / 'AppData' / 'Local')
+        path = Path(base) / 'AzurLaneAutoScript' / 'tmp'
+    else:
+        base = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
+        path = Path(base) / 'AzurLaneAutoScript' / 'tmp'
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return str(path)
+
+
 class State:
     """
     Shared settings
@@ -62,7 +94,25 @@ class State:
 
     @classmethod
     def init(cls):
-        cls.manager = multiprocessing.Manager()
+        temp_dir = manager_temp_dir()
+        old_tempdir = tempfile.tempdir
+        env_names = ('TEMP', 'TMP') if os.name == 'nt' else ('TMPDIR',)
+        old_env = {name: os.environ.get(name) for name in env_names}
+        try:
+            if temp_dir:
+                tempfile.tempdir = temp_dir
+                for name in env_names:
+                    os.environ[name] = temp_dir
+            # Manager's server process is spawned on macOS/Windows, so it only inherits
+            # the temp directory through the environment, not tempfile.tempdir.
+            cls.manager = multiprocessing.Manager()
+        finally:
+            tempfile.tempdir = old_tempdir
+            for name, value in old_env.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
         cls._init = True
 
     @classmethod
