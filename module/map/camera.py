@@ -21,6 +21,46 @@ from module.os_shop.assets import PORT_SUPPLY_CHECK
 from module.ui.assets import BACK_ARROW
 
 
+def _view_signature(view):
+    """
+    Snapshot the parts of a map view that change when the camera actually moves.
+
+    center_offset alone is noisy on OS maps, so also sample the view image.
+    """
+    image = getattr(view, 'image', None)
+    if image is not None:
+        image = np.asarray(image)[::8, ::8].astype(np.int16)
+    offset = getattr(view, 'center_offset', None)
+    if offset is not None:
+        offset = np.asarray(offset, dtype=float)
+    return (
+        bool(getattr(view, 'left_edge', False)),
+        bool(getattr(view, 'right_edge', False)),
+        bool(getattr(view, 'lower_edge', False)),
+        bool(getattr(view, 'upper_edge', False)),
+        tuple(int(v) for v in getattr(view, 'center_loca', ())),
+        tuple(int(v) for v in getattr(view, 'shape', ())),
+        offset,
+        image,
+    )
+
+
+def _view_changed(before, after):
+    if before[:6] != after[:6]:
+        return True
+    offset_before, offset_after = before[6], after[6]
+    if offset_before is not None and offset_after is not None \
+            and offset_before.shape == offset_after.shape \
+            and np.linalg.norm(offset_after - offset_before) > 0.05:
+        return True
+    image_before, image_after = before[7], after[7]
+    if image_before is not None and image_after is not None \
+            and image_before.shape == image_after.shape \
+            and float(np.mean(np.abs(image_after - image_before))) > 4.0:
+        return True
+    return False
+
+
 class Camera(MapOperation):
     view: View
     map: CampaignMap
@@ -83,9 +123,14 @@ class Camera(MapOperation):
         logger.info('Map swipe: %s' % str(vector))
         self._prev_view = copy.copy(self.view)
         self._prev_swipe = vector
+        before = _view_signature(self.view)
         vector = np.array(vector)
         vector = np.array([0.5, 0.5]) - self.view.center_offset + vector
-        return self._map_swipe(vector)
+        swiped = self._map_swipe(vector)
+        if swiped and not _view_changed(before, _view_signature(self.view)):
+            logger.warning('Map swipe did not move the map view')
+            return False
+        return swiped
 
     def focus_to_grid_center(self, tolerance=None):
         """
@@ -213,18 +258,21 @@ class Camera(MapOperation):
 
     def _update_view_data(self):
         if self._prev_view is not None and np.linalg.norm(self._prev_swipe) > 0:
-            if self.config.MAP_SWIPE_PREDICT:
-                swipe = self._prev_view.predict_swipe(
-                    self.view,
-                    with_current_fleet=self.config.MAP_SWIPE_PREDICT_WITH_CURRENT_FLEET,
-                    with_sea_grids=self.config.MAP_SWIPE_PREDICT_WITH_SEA_GRIDS
-                )
-                if swipe is not None:
-                    self._prev_swipe = swipe
-            self.camera = tuple(np.add(self.camera, self._prev_swipe))
+            if _view_changed(_view_signature(self._prev_view), _view_signature(self.view)):
+                if self.config.MAP_SWIPE_PREDICT:
+                    swipe = self._prev_view.predict_swipe(
+                        self.view,
+                        with_current_fleet=self.config.MAP_SWIPE_PREDICT_WITH_CURRENT_FLEET,
+                        with_sea_grids=self.config.MAP_SWIPE_PREDICT_WITH_SEA_GRIDS
+                    )
+                    if swipe is not None:
+                        self._prev_swipe = swipe
+                self.camera = tuple(np.add(self.camera, self._prev_swipe))
+                self.show_camera()
+            else:
+                logger.warning('Swipe did not move the map view, camera unchanged')
             self._prev_view = None
             self._prev_swipe = None
-            self.show_camera()
 
         # Set camera position
         if self.view.left_edge:
@@ -359,6 +407,11 @@ class Camera(MapOperation):
         """
         logger.info(f'Ensure edge in sight.')
         record = []
+        max_no_progress = 3
+        max_swipes = 8
+        no_progress = 0
+        swipe_count = 0
+        aborted = False
         x_swipe, y_swipe = np.multiply(swipe_limit, random_direction(self.config.MAP_ENSURE_EDGE_INSIGHT_CORNER))
 
         while 1:
@@ -368,20 +421,40 @@ class Camera(MapOperation):
                 if preset is not None:
                     self.map_swipe(preset)
                     record.append(preset)
+                    swipe_count += 1
 
             x = 0 if self.view.left_edge or self.view.right_edge else x_swipe
             y = 0 if self.view.lower_edge or self.view.upper_edge else y_swipe
 
             if len(record) > 0:
                 # Swipe even if two edges insight, this will avoid some embarrassing camera position.
+                before = _view_signature(self.view)
                 self.map_swipe((x, y))
+                swipe_count += 1
+                record.append((x, y))
 
-            record.append((x, y))
+                if x == 0 and y == 0:
+                    break
 
-            if x == 0 and y == 0:
-                break
+                if _view_changed(before, _view_signature(self.view)):
+                    no_progress = 0
+                else:
+                    no_progress += 1
+                    logger.warning(f'Ensure edge in sight made no progress ({no_progress}/{max_no_progress})')
+                    if no_progress >= max_no_progress:
+                        logger.warning('Ensure edge in sight stopped: no progress')
+                        aborted = True
+                        break
+                if swipe_count >= max_swipes:
+                    logger.warning(f'Ensure edge in sight stopped: swipe limit {max_swipes} reached')
+                    aborted = True
+                    break
+            else:
+                record.append((x, y))
+                if x == 0 and y == 0:
+                    break
 
-        if reverse:
+        if reverse and not aborted:
             logger.info('Reverse swipes.')
             for vector in record[::-1]:
                 x, y = vector
