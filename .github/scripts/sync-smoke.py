@@ -122,7 +122,8 @@ def sequence(results, allow_kill=False):
     main = SimpleNamespace(
         ui_goto_event_story=Mock(side_effect=["story"] * len(results) + ["finish"]),
         event_story=Mock(side_effect=results), app_stop=Mock(), app_start=Mock(),
-        allow_event_battle_kill_game=allow_kill, combat_execute=Mock(), combat_expected_end=Mock(),
+        allow_event_battle_kill_game=allow_kill, combat_status=Mock(), combat_execute=Mock(),
+        combat_expected_end=Mock(),
         config=SimpleNamespace(override=Mock()),
     )
     story.run_event_story(main)
@@ -133,9 +134,11 @@ assert sequence(["reset", "reset"]).app_start.call_count == 0
 assert sequence(["reset", "reset", "reset"]).app_start.call_count == 1
 story_main = sequence(["reset", "reset", "battle", "reset", "reset"])
 assert story_main.app_start.call_count == 0
-story_main.combat_execute.assert_called_once_with(expected_end=story_main.combat_expected_end)
+story_main.combat_status.assert_called_once_with(expected_end=story_main.combat_expected_end)
+story_main.combat_execute.assert_not_called()
 story_main = sequence(["battle"], allow_kill=True)
 assert story_main.app_start.call_count == 1 and story_main.combat_execute.call_count == 0
+assert story_main.combat_status.call_count == 0
 
 dispatch = select("module/eventstory/eventstory.py", {"run"}, "EventStory")
 normal, veritas = Mock(), Mock()
@@ -150,8 +153,10 @@ normal.assert_called_once_with(config=story_main.config, device=story_main.devic
 normal.return_value.run.assert_called_once()
 veritas.assert_not_called()
 story_main.config.cross_get = lambda _: "coalition_20261124"
+normal.reset_mock()
+veritas.reset_mock()
 dispatch.run(story_main)
-veritas.assert_called_once_with(config=story_main.config, device=story_main.device)
-veritas.return_value.run.assert_called_once()
-assert normal.call_count == 1
+normal.assert_called_once_with(config=story_main.config, device=story_main.device)
+normal.return_value.run.assert_called_once()
+veritas.assert_not_called()
 print("9 event-story replay scenarios passed")
