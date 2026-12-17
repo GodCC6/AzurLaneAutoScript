@@ -192,6 +192,8 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
                 continue
             if self.handle_vote_popup():
                 continue
+            if self.handle_jp_defeat():
+                raise CampaignEnd('JP defeat')
 
             # End
             if self.is_combat_loading():
@@ -230,6 +232,9 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
                 continue
             if self.handle_vote_popup():
                 continue
+            if self.handle_jp_defeat():
+                self.device.screenshot_interval_set()
+                raise CampaignEnd('JP defeat')
 
             # End
             if self.is_in_auto_search_menu() or self._handle_auto_search_menu_missing():
@@ -276,6 +281,9 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
                 continue
             if self.handle_mission_popup_ack():
                 continue
+            if self.handle_jp_defeat():
+                self.device.screenshot_interval_set()
+                raise CampaignEnd('JP defeat')
 
             # End
             if self.is_in_auto_search_menu() or self._handle_auto_search_menu_missing():
@@ -332,6 +340,9 @@ class AutoSearchCombat(MapOperation, Combat, CampaignStatus):
                 continue
             if self.handle_mission_popup_ack():
                 continue
+            if self.handle_jp_defeat():
+                self.device.screenshot_interval_set()
+                raise CampaignEnd('JP defeat')
 
             # Handle low emotion combat
             # Combat status

@@ -246,8 +246,7 @@ class UI(InfoHandler):
             if self.appear_then_click(RPG_HOME, offset=(30, 30), interval=2):
                 timeout.reset()
                 continue
-            if self.config.SERVER == 'jp' and self.appear_then_click(
-                    JP_DEFEAT_BACK, offset=4, interval=3, similarity=0.9):
+            if self.handle_jp_defeat(interval=3):
                 timeout.reset()
                 continue
             if self.ui_additional():
@@ -271,6 +270,26 @@ class UI(InfoHandler):
         logger.warning('Supported page: Any page with a "HOME" button on the upper-right')
         logger.critical("Please switch to a supported page before starting Alas")
         raise GamePageUnknownError
+
+    def handle_jp_defeat(self, interval=0):
+        """
+        Dismiss the JP defeat overlay (`艦隊戦力を強化しよう！` with a centered Back button).
+
+        The overlay only exists on the JP client. Clicking Back leaves the defeat screen
+        and returns to the campaign map or stage selection, where the caller can recover.
+
+        Args:
+            interval (int): Detection interval, 0 to check every screenshot.
+
+        Returns:
+            bool: If the defeat overlay was found and Back was clicked.
+        """
+        if self.config.SERVER != 'jp':
+            return False
+        if self.appear_then_click(JP_DEFEAT_BACK, offset=4, interval=interval, similarity=0.9):
+            logger.info(f'{JP_DEFEAT_BACK} -> defeat overlay dismissed')
+            return True
+        return False
 
     def ui_goto(self, destination, offset=(30, 30), skip_first_screenshot=True):
         """
