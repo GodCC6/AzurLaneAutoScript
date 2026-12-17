@@ -1,7 +1,7 @@
 import cv2
 
 from module.base.timer import Timer
-from module.exception import CampaignEnd, RequestHumanTakeover, ScriptEnd
+from module.exception import CampaignEnd, GameStuckError, ScriptEnd
 from module.handler.fast_forward import FastForwardHandler
 from module.handler.mystery import MysteryHandler
 from module.logger import logger
@@ -115,6 +115,10 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
         campaign_click = 0
         map_click = 0
         fleet_click = 0
+        launch_retries = 0
+        max_launch_retries = 2
+        fleet_clicked = False
+        launch_timer = Timer(60, count=60)
         checked_in_map = False
         self.stage_entrance = button
         entrance_offset = 0
@@ -138,7 +142,8 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                 if campaign_click > 5:
                     logger.critical(f"Failed to enter {button}, too many click on {button}")
                     logger.critical("Possible reason #1: You haven't reached the commander level to unlock this stage.")
-                    raise RequestHumanTakeover
+                    logger.warning('Restarting the game to recover from a missed stage start')
+                    raise GameStuckError(f'Failed to enter {button}: too many click on {button}')
                 if fleet_click > 5:
                     logger.critical(f"Failed to enter {button}, too many click on FLEET_PREPARATION")
                     logger.critical("Possible reason #1: "
@@ -146,7 +151,8 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                     logger.critical("Possible reason #2: "
                                     "This stage can only be farmed once a day, "
                                     "but it's the second time that you are entering")
-                    raise RequestHumanTakeover
+                    logger.warning('Restarting the game to recover from a missed sortie start')
+                    raise GameStuckError(f'Failed to enter {button}: too many click on FLEET_PREPARATION')
 
                 # Already in map
                 if not checked_in_map and self.is_in_map():
@@ -200,9 +206,28 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                             continue
                     self.device.click(FLEET_PREPARATION)
                     fleet_click += 1
+                    fleet_clicked = True
+                    launch_timer.reset()
                     fleet_timer.reset()
                     campaign_timer.reset()
                     continue
+
+                # FLEET_PREPARATION did not start the sortie and the game returned to stage selection.
+                # Retry the entry a bounded number of times before asking for a game restart.
+                if fleet_clicked and self.is_in_stage_page():
+                    if launch_retries < max_launch_retries:
+                        launch_retries += 1
+                        logger.warning(f'FLEET_PREPARATION did not start {button}, '
+                                       f'retry {launch_retries}/{max_launch_retries}')
+                        campaign_click = 0
+                        map_click = 0
+                        fleet_click = 0
+                        fleet_clicked = False
+                        launch_timer.clear()
+                        continue
+                    logger.critical(f'Failed to enter {button}, FLEET_PREPARATION did not start the stage')
+                    logger.warning('Restarting the game to recover from a missed sortie start')
+                    raise GameStuckError(f'Failed to enter {button}: FLEET_PREPARATION did not start')
 
                 # Auto search continue
                 if self.handle_auto_search_continue():
@@ -238,11 +263,20 @@ class MapOperation(MysteryHandler, FleetPreparation, Retirement, FastForwardHand
                     campaign_timer.reset()
                     continue
 
-                # Enter campaign
-                if campaign_timer.reached() and self.appear_then_click(button, offset=entrance_offset):
+                # Enter campaign. Only click a stage entrance when actually on the stage page;
+                # the color-based match can otherwise hit the same pixels on a loading or map screen.
+                if campaign_timer.reached() and self.is_in_stage_page() \
+                        and self.appear_then_click(button, offset=entrance_offset):
                     campaign_click += 1
                     campaign_timer.reset()
                     continue
+
+                # A start click went nowhere and no known screen appeared. Let ALAS restart the game
+                # instead of clicking forever or waiting for the long device stuck timeout.
+                if fleet_clicked and launch_timer.reached():
+                    logger.warning(f'{button} did not start after FLEET_PREPARATION')
+                    logger.warning('Restarting the game to recover from a missed sortie start')
+                    raise GameStuckError(f'Failed to enter {button}: stage did not start')
 
                 # End
                 if self.map_is_auto_search:
